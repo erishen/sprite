@@ -13,7 +13,21 @@ set -euo pipefail
 # 脚本所在目录 -> 项目根
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 APP_NAME="Sprite"
-BASE_BUNDLE="$ROOT/target/release/bundle"
+
+# bundle 目录：本仓库 target 与上层 Cargo workspace 的 target 都要认。
+# 本仓库在 work/rust 这个 workspace 里时，产物落在 ../target（不在 sprite/target），
+# 只认 $ROOT/target 会让 make install 在构建成功后报「未找到 Sprite.app」。
+resolve_bundle() {
+  local cand
+  for cand in "$ROOT/target/release/bundle" "$ROOT/../target/release/bundle"; do
+    if [ -d "$cand" ]; then
+      (cd "$cand" && pwd)
+      return
+    fi
+  done
+  echo "$ROOT/target/release/bundle"
+}
+BASE_BUNDLE="$(resolve_bundle)"
 APP_DIR_SRC="$BASE_BUNDLE/macos/$APP_NAME.app"
 # 装到系统级 /Applications
 APPS_DIR="/Applications"
