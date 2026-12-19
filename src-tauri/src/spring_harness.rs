@@ -141,7 +141,9 @@ fn gate_check() -> Option<String> {
 
 /// 记录探测结果：404/405 视为「端口上不是 spring-harness」，4xx-鉴权之外的其它状态不动退避窗口。
 fn gate_note(status: reqwest::StatusCode) {
-    let Ok(mut gate) = absent_gate().lock() else { return };
+    let Ok(mut gate) = absent_gate().lock() else {
+        return;
+    };
     if status == reqwest::StatusCode::NOT_FOUND || status == reqwest::StatusCode::METHOD_NOT_ALLOWED
     {
         *gate = Some(std::time::Instant::now() + ABSENT_BACKOFF);
@@ -222,6 +224,9 @@ mod gate_tests {
         gate_note(reqwest::StatusCode::OK);
         assert!(gate_check().is_none(), "成功一次应立即解封");
         gate_note(reqwest::StatusCode::UNAUTHORIZED);
-        assert!(gate_check().is_none(), "鉴权失败说明对端确实是 spring-harness，不退避");
+        assert!(
+            gate_check().is_none(),
+            "鉴权失败说明对端确实是 spring-harness，不退避"
+        );
     }
 }
