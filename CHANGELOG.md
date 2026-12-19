@@ -35,6 +35,7 @@
 - 提示词模板配置：公开/私密分离（prompts.public.json 可提交，prompts.local.json gitignore）
 
 ### Fixed
+- 修复 spring 探活对着别人端口刷 404 的问题（`/info`、`/models` 返回 404/405 时退避 5 分钟，前端探活失败后 5s→60s 自适应退避）
 - 修复子窗口拖动/最小化/全屏/关闭按钮不生效的问题（capabilities 添加 builtin-* / settings-* 窗口权限）
 - 修复番茄钟最小化后重置的问题（localStorage 持久化）
 - 修复硬盘容量显示与 macOS 系统不一致的问题（改用 df -H，1000 进制）

@@ -1,6 +1,7 @@
 //! spring-harness 后端桥接（8080）：ReAct Agent SSE / info / models。
 
 use serde::Serialize;
+use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 use tauri::ipc::Channel;
 
@@ -112,12 +113,52 @@ pub async fn spring_chat(
     })
 }
 
+/// 端口上不是 spring-harness（`/info`、`/models` 返回 404/405）时的退避窗口：
+/// 说明该端口被别的服务占用，5 分钟内不再重复打扰对端。
+const ABSENT_BACKOFF: Duration = Duration::from_secs(300);
+
+fn absent_gate() -> &'static Mutex<Option<std::time::Instant>> {
+    static GATE: OnceLock<Mutex<Option<std::time::Instant>>> = OnceLock::new();
+    GATE.get_or_init(|| Mutex::new(None))
+}
+
+/// 退避期内直接返回 Err：探活失败是已知事实，没必要每次轮询都往别人端口上打一遍 404。
+fn gate_check() -> Option<String> {
+    let mut gate = absent_gate().lock().ok()?;
+    let now = std::time::Instant::now();
+    match *gate {
+        Some(until) if now < until => Some(format!(
+            "spring 接口未就绪（端口上是别的服务，退避中，约 {}s 后重试）",
+            until.saturating_duration_since(now).as_secs()
+        )),
+        Some(_) => {
+            *gate = None;
+            None
+        }
+        None => None,
+    }
+}
+
+/// 记录探测结果：404/405 视为「端口上不是 spring-harness」，4xx-鉴权之外的其它状态不动退避窗口。
+fn gate_note(status: reqwest::StatusCode) {
+    let Ok(mut gate) = absent_gate().lock() else { return };
+    if status == reqwest::StatusCode::NOT_FOUND || status == reqwest::StatusCode::METHOD_NOT_ALLOWED
+    {
+        *gate = Some(std::time::Instant::now() + ABSENT_BACKOFF);
+    } else if status.is_success() {
+        *gate = None;
+    }
+}
+
 /// 拉取 spring-harness 运行状态（`GET /info`：工具/MCP/Knowledge/模型计数）。
 /// `token` 非空时附加 `Authorization: Bearer <token>`。
 #[tauri::command]
 pub async fn spring_info(base: String, token: String) -> Result<serde_json::Value, String> {
     let base = base_or(&base, DEFAULT_SPRING_BASE);
     let token = token.trim().to_string();
+    if let Some(msg) = gate_check() {
+        return Err(msg);
+    }
     let mut req = reqwest::Client::new().get(format!("{base}/info"));
     if !token.is_empty() {
         req = req.bearer_auth(&token);
@@ -128,6 +169,7 @@ pub async fn spring_info(base: String, token: String) -> Result<serde_json::Valu
         .await
         .map_err(|e| format!("请求 spring 状态失败: {e}"))?;
     let status = resp.status();
+    gate_note(status);
     let text = resp.text().await.unwrap_or_default();
     if status.is_success() {
         serde_json::from_str(&text).map_err(|e| format!("解析 spring 状态失败: {e}"))
@@ -142,6 +184,9 @@ pub async fn spring_info(base: String, token: String) -> Result<serde_json::Valu
 pub async fn spring_models(base: String, token: String) -> Result<Vec<serde_json::Value>, String> {
     let base = base_or(&base, DEFAULT_SPRING_BASE);
     let token = token.trim().to_string();
+    if let Some(msg) = gate_check() {
+        return Err(msg);
+    }
     let mut req = reqwest::Client::new().get(format!("{base}/models"));
     if !token.is_empty() {
         req = req.bearer_auth(&token);
@@ -152,10 +197,31 @@ pub async fn spring_models(base: String, token: String) -> Result<Vec<serde_json
         .await
         .map_err(|e| format!("请求模型列表失败: {e}"))?;
     let status = resp.status();
+    gate_note(status);
     let text = resp.text().await.unwrap_or_default();
     if status.is_success() {
         serde_json::from_str(&text).map_err(|e| format!("解析模型列表失败: {e}"))
     } else {
         Err(format!("模型列表接口失败 ({status})：{text}"))
+    }
+}
+
+#[cfg(test)]
+mod gate_tests {
+    use super::*;
+
+    /// 404/405 说明端口上不是 spring-harness：立刻进入退避，且成功后立刻解封。
+    #[test]
+    fn absent_gate_arms_on_404_and_clears_on_success() {
+        *absent_gate().lock().unwrap() = None;
+        assert!(gate_check().is_none());
+        gate_note(reqwest::StatusCode::NOT_FOUND);
+        assert!(gate_check().is_some(), "404 之后应进入退避");
+        gate_note(reqwest::StatusCode::METHOD_NOT_ALLOWED);
+        assert!(gate_check().is_some(), "405 也应维持退避");
+        gate_note(reqwest::StatusCode::OK);
+        assert!(gate_check().is_none(), "成功一次应立即解封");
+        gate_note(reqwest::StatusCode::UNAUTHORIZED);
+        assert!(gate_check().is_none(), "鉴权失败说明对端确实是 spring-harness，不退避");
     }
 }
