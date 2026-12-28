@@ -26,10 +26,17 @@
     "@testing-library/react": "^16.3.3",
     "@types/react": "^19.1.8",
     "@types/react-dom": "^19.1.6",
-    "@vitejs/plugin-react": "^4.6.0",
+    "@vitejs/plugin-react": "^5.0.0",
     "jsdom": "^30.0.1",
     "typescript": "~5.8.3",
-    "vite": "^7.0.4",
+    "vite": "^7.3.8",
     "vitest": "^5.0.0"
+  },
+  "pnpm": {
+    "overrides": {
+      "@vitest/mocker": "5.0.3",
+      "source-map-js": "1.2.2",
+      "undici": "8.14.1"
+    }
   }
 }
