@@ -40,7 +40,7 @@ jobs:
         uses: pnpm/action-setup@v4
 
       - name: Setup Rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@4c1076c8ca0c844a9e464ff36e47574445b0b40a  # 1.101.0：钉版防止 @stable 浮动后 clippy -D warnings 因新 lint 无端变红
 
       - name: Install dependencies (Linux)
         if: matrix.platform == 'linux'
